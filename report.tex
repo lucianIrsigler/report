@@ -1,0 +1,352 @@
+	\documentclass[11pt,a4paper]{article}
+
+% Packages for basic formatting
+\usepackage[utf8]{inputenc}    % Encoding
+\usepackage[T1]{fontenc}       % Output font encoding
+\usepackage{lmodern}           % Latin Modern font
+\usepackage{amsmath, amssymb}  % Math symbols
+\usepackage{amsthm}            % Theorem environments
+\usepackage{graphicx}          % Images
+\usepackage{hyperref}          % Clickable references
+\usepackage{enumitem}          % Better lists
+\usepackage{geometry}          % Page margins
+\usepackage{proof}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{subcaption}
+
+\geometry{margin=1in}
+
+% Theorem styles
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+
+% Wits Citation Style
+%\usepackage{natbib} \input{natbib-add}
+%\bibliographystyle{named-wits}
+%\bibpunct{[}{]}{;}{a}{}{}  % to get correct punctuation for bibliography
+%\setlength{\skip\footins}{1.5cm}
+%\newcommand{\citets}[1]{\citeauthor{#1}'s \citeyearpar{#1}}
+%\renewcommand\bibname{References}  
+\usepackage[backend=biber,style=authoryear,sorting=nyt,maxcitenames=2,maxbibnames=99]{biblatex}
+\addbibresource{references.bib} 
+
+% Title info
+\title{GBFS-BPP: Tool for Automatic Bounded Proof Property Proving}
+\author{Lucian Irsigler\\ \small{University of the Witwatersrand}\\ \small{2621933@students.wits.ac.za}}
+\date{\today}
+
+\begin{document}
+	\maketitle
+	
+\begin{abstract}
+This paper describes an implementation for the procedure proposed by \textcite{bezh2014} to prove the bounded proof property and finite model property for modal propositional logics. We describe the multistage system of deriving a first order condition on one-step frames from a modal formula with at most modal complexity one. Furthermore, the automatic theorem prover for first-order logics SPASS is used to check if there exists a p-morphism onto Kripke frames from first-order conditions on one-step frames. The algorithm automates proving several properties of logics such as decidability, first-order definability, completeness and so forth.   
+\end{abstract}
+	
+\section{Introduction}
+\textcite{bezh2014} introduced a weaker variant of the subformula property called the \textit{bounded proof property}(shortened to bpp). 
+The bpp can be enjoyed by many classical and interesting logics, such as S4.3, S5 or GL.
+A logic can be converted to an axiomatic system, which can be further transformed to an equivalent reduced axiomatic system with axioms and inference rules only having modal complexity 1.
+This bounds the search space for potential states derivable from inference rules.
+The bpp bounding the search space results in the logic being decidable, given you are able to find a one-step condition on one-step frames.
+A one-step condition is a formula with only nominals in it.
+This condition can be translated to its first-order equivalent by standard translations.
+The condition needs to p-morphic images of Kripke frames for the logic to have both the bpp and finite model property(fmp for short).
+The procedure thus can show that a logic has both the bpp and fmp. 
+This is useful for proving the logic has additional properties such as completeness, first-order definability, and canonicity.
+The procedure is executed in two parts. 
+The first part is taking a reduced rule, and eliminating all the variables by repeated application of either version of the Ackermann rule. 
+This yields a formula with only nominals, which can be translated into a first-order condition on one-step frames.
+Not all conditions have the bpp, and it depends on how the initial axiomatic system is reduced.\footnote{As in the case of S4.3 in \textcite{bezh2014}} 
+Once a condition has been found, the automatic first-order theorem prover SPASS is used to discharge a proof for a logical statement that describes the necessary properties for a p-morphism onto Kripke frames. If a proof is discharged, then it follows that the logic has both the bpp and fmp.
+The machinery itself does not have an automatic implementations of as yet, and this paper aims to give the first implementation of the procedure, Greedy Best First Search for BPP(GBFS-BPP). GBFS-BPP is a heuristic-based greedy best first search approach to automatically deriving a one-step condition on one-step frames given some reduced rule.
+At first, in Section 2 we discuss the procedure and how to derive the bpp and fmp for a logic. In Section 3, we discuss the implementation details for GBFS-BPP and the several steps in the algorithm. Lastly, Section 4 details how GBFS-BPP had been tested.
+
+\section{Bounded Proof Property}
+Modal formulae are built up from the primitive connectives $\neg,\land,\lor,\Diamond$, and the other standard connectives are defined using them. 
+The modal complexity of a formula $\phi$ is the number of nested modal operators in $\phi$.  
+Suppose that we have logic $L$, which is a set of modal formulae.
+Logics can be described by some axiomatic system $Ax$ containing inference rules.
+It is possible to derive a equivalent reduced axiomatic system $Ax'$, where all the formulae in $Ax'$ have modal complexity at most $n\in \mathbb{N}$.
+A reduced rule is the axiom in an reduced axiomatic system.
+Thus the bounded proof property is able to be defined as follows\footnote{Adapted from definition 2 from \textcite{bezh2014}}:
+\begin{description}
+	\item[Bounded proof property]
+	$Ax$ has the bounded proof property(bpp) iff for every formula $\phi$ of modal complexity at most $n$ and for every $\Gamma$ containing only formulae of modal complexity at most $n$, we have
+	$$\Gamma\vdash_{Ax}\phi\implies \Gamma\vdash_{Ax'}^{n}\phi$$
+\end{description}
+The bounded proof property(let $n=1$) ensures that the search space is finite because it limits the number of states derivable from applying inference rules to the initial formula.\\
+The main mechanism for interpreting the one-step modal logic formulae are one-step frames.
+A one-step frame $S$ is the tuple $(W_0,W_1,f,R)$ such that $f:W_1\rightarrow W_0$ and $R\subseteq W_1 \times W_0$. $S$ has the ability to interpret any modal formula with a complexity of 1. 
+Propositional variables are interpreted as subsets of $W_0$, and by applying modal operators to these subsets, we result in subsets of $W_1$.  
+We can take the inverse map $f^*$ to get subsets of $W_1$ from subsets of $W_0$. 
+Note there is the algebraic dual to one-step frames, namely the one-step modal algebra. 
+The algebra provides utility in proving results regarding the one-step frame, since they are in a bijection.\\
+The procedure begins by taking the axioms of logic $L$, expressed in modal logic, and deriving a reduced axiomatic system where each axiom and inference rule is a modal formula with complexity 1. 
+This step is not automatic, and requires following proposition 3 from \textcite{bezh2014}. 
+Let $\theta$ be the reduced rule from the reduced axiomatic system. $\theta$ is of the form:
+$$
+\infer[(\theta)]
+{\Delta}
+{\Gamma}
+$$
+We then initialize any free variables in $\theta$ by applying the morphism $i:=f^*$ to it. 
+We rewrite the reduced rule in sequent calculus format, replacing $x\rightarrow y$ with $x \leq y$ and rewriting the reduced rule as $\Gamma\implies \Delta$\footnote{Note that the inference bar has been replaced with $\implies$}. 
+To get a one-step frame condition, its required to eliminate all the variables in $\theta$.
+By repeated application of either Ackermann rule, we can eliminate one variable at a time. They are defined as follows, where $(\phi/x)$ is uniform substitution:
+$$
+\infer[(\text{Ack)}]
+{\Gamma(\phi/x) \implies \Delta(\phi/x)}
+{\Gamma, x\leq \phi \implies \Delta}
+$$
+where $x$ is not in $\phi$, is positive in all $\Gamma$, negative in all $\Delta$.
+$$
+\infer[(\text{Ack)}]
+{\Gamma(\phi/x) \implies \Delta(\phi/x)}
+{\Gamma, \phi \leq x \implies \Delta}
+$$
+where $x$ is not in $\phi$, is negative in all $\Gamma$, positive in all $\Delta$.\\
+To get the sequent $\Gamma\implies\Delta$ to a form where the ackermann rule can be applied, there are 3 sets of inference rules, not a complete set of rules, that can be applied at each step:
+\begin{itemize}
+	\item Classical set of invertible first-order sequent calculus rules\footnote{See \textcite{negri2001}}
+	\item Rules for managing and introducing nominals
+	\item Adjunction rules
+\end{itemize}
+Once all the variables have been eliminated, the resulting formula is one that only has nominals.
+This can be translated, using standard translations, into the language $L_f$ for one-step frames. $L_f$ is defined as the language for one-step frames, endowed with the usual modal operators, but includes additional operators such as $i$,$i^*$,$i!$,$\blacklozenge$ and so forth.
+By applying the standard translations, with additional translations for the unique one-step frame operators, we get a first-order condition $\mathcal{C}$ on one-step frames. 
+We can simplify the condition and rewrite it using relational notation. 
+Note that its possible to have two equivalent reduced axiomatic systems $Ax'$ and $Ax''$ for $Ax$, but only $Ax'$ can have the bpp but not $Ax''$.
+To show that logic $L$ has both the bpp and finite model property(fmp), we need to show that our one-step frame condition are p-morphic images of Kripke frames for $L$. 
+Namely that we can define, from a step dense frame, relation $S\subseteq W_1 \times W_1$ such that $R=f\circ S$ and $S\subseteq S \times S$ holds.
+There are standard templates one can use for $S$. Once an $S$ has been chosen, all that remains to discharge a proof using the first-order theorem solver SPASS to show the following:
+\begin{align}
+	\label{equation}
+	\mathcal{C} \land S \land (\forall v \exists w (f(w) = v))
+	\;\rightarrow\;
+	&\forall w \forall v \bigl(wRv \iff \exists w'(wSw' \land f(w') = v)\bigr) \notag\\
+	&\land\;
+	\forall w \forall v \bigl(wSv \rightarrow \exists k (kSv \land wSk)\bigr)
+\end{align}
+If SPASS is able to output a proof, then it follows that logic $L$ has the bpp and fmp.
+\section{Implementation for GBFS-BPP}
+\subsubsection{Representation of  formulae}
+The algorithm takes a reduced rule as an input. Since a web interface is used, the relevant operators need to expressed in terms of ASCII characters. Hence the following conventions are denoted in \ref{table:inputs}.
+\\
+For example, the formula $\Box x \rightarrow \Box \Box x$ can be expressed as $\#x=>\#\#x$.
+The above conventions are used throughout the whole algorithm
+\subsubsection{Preprocessing}
+The preprocessing step features initializing the formula correctly.  
+The shunting yard algorithm was used to parse the formula into postfix notation and insert nodes into an abstract syntax tree. 
+The abstract syntax tree provided an effective way to correctly parse the formula and ensure that operators are applied correctly according to their precedence. It was useful for applying the inference rules to a formula effectively.\footnote{Taking the infix notation of specific nodes, you can find subformulae matching a specific pattern} 
+The algorithm gets the leaf nodes of the abstract syntax tree, and checks if the parents of the leaf nodes are the modal operators.
+If they are not, then they are initialized with an $i(p)$ where $p$ is a free variable.\footnote{For example, $x=>\#x$ becomes $i(x)=>\#x$}
+\subsubsection{Greedy Best First Search}
+Once the formula has been initialized, then the process of deriving a formula with only nominals can begin. This follows a typically greedy best first search for a tree. Let $T=(V,E)$ be the tree and $\phi$ an initial formula. $V$ is the set of vertices such that each state $z\in V$ is derived from finite applications of the inference rules to $\phi$.The root node is the $\phi$. The edges represents the application of an inference rule between two states.  
+Note that a formula has the following format:
+$$
+	\Gamma \implies \Delta \text{  where } \Delta \text{ may be empty}
+$$
+where $\Gamma$ are the premises and $\Delta$ are the conclusions. For both, formulas are separated by commas, as a way to differentiate between the different elements. Thus $\Gamma=\{\Gamma_0,\Gamma_1,...,\Gamma_n\}$ and $\Delta=\{\Delta_1,\Delta_2,...,\Delta_m\}$ where $n,m\in \mathbb{N}$. Note that we can index $\Gamma$ by $0,1,...,n$.\\
+The search requires a heuristic to know which formulas are more closer to a state where the Ackermann rules are applicable. Thus, we define the Ackermann heuristic:
+\paragraph{Ackermann Heuristic}
+Let $\phi$ be the initial formula with $n_0$ variables. Let $z$ be a state derived from applying a finite number of inference rules to $\phi$. $phi$ has $0\le n_1\le n_0$ distinct variables and $n_2$ distinct nominals. The Ackermann score is calculated for $\psi$ as follows:
+\begin{equation}
+	score(\psi) = -3+ ack(\psi) + (n_0-n_1) +n_2
+\end{equation}
+where ($n_0-n_1$) represents how many variables from $\phi$ has been eliminated in $\psi$, and $ack(\psi)$ is calculated as follows:
+\begin{itemize}
+	\item let $z\_score$ = 0
+	\item If $\psi$ is in the form of $\Gamma,x\le\alpha\implies \Delta$. For every condition that $z$ satisfies, increment $z\_score$ by 1.\footnote{$x$ is not in $\alpha$, is positive in all $\Gamma$, negative in all $\Delta$}
+	Else $\psi$ is in the form of $\Gamma,\alpha\le x\implies \Delta$. For every condition that $z$ satisfies, increment $z\_score$ by 1.\footnote{$x$ is not in $\alpha$, is negative in all $\Gamma$, positive in all $\Delta$}
+	\item return $z\_score$
+\end{itemize}
+\vspace{0.5em}
+Note that there could be better heuristics, but for our use case, it served adequately.
+
+With a suitable heuristic, the search procedure can proceed effectively.
+Initialize a priority queue $pq$. Every item pushed onto $pq$ is of the form $(s,ack)$, where for some current state $z$, $s$ is some formula derived from applying a distinct set of inference rules to the initial formula, and $ack$ is the Ackermann heuristic score of this formula $s$ . 
+
+When an item is popped, it is checked against a visited list. If the formula has not been considered yet, it is goal tested\footnote{ if the number of variables is 0}.
+If the goal test is successful, then the search concludes. 
+Otherwise, all formulae in $\Gamma$ are checked for Ackermann rule applicability to eliminate any variable $p$(Denote this $\Gamma$ by $\Gamma_i$). 
+If $p$ can be eliminated, then the substitution $p/\phi$ is applied to both the $\Gamma$ and $\Delta$, subsequently $\Gamma_i$ is removed from $\Gamma$. 
+If the Ackermann rule cannot be applied to any of the $\Gamma$, then all applicable rules for each $\Gamma$ and $\Delta$ is added to $pq$.
+The inference rules are applied by using a AST tree to find specific formations of text. 
+Each set of rules have special indicators.
+As an example, one of the adjunction rules has a "\#" as its indicator.
+If a node $y$ in the abstract syntax tree has a "\#", then the adjuction rule is applied to the subformula derived from taking the infix notation of $y$.
+The output of this stage is a one-step condition, a formula devoid of variables and only contains nominals.
+
+\subsubsection{Translation}
+The translation process initially begins by taking in a one-step condition \textit{formula} and a dictionary \textit{rulesOrder} containing the order of inference rules applied to the initial formula to result in \text{formula}.
+There are replacements of operators into equivalent operators that only have length of 1, for example, the "<=>" operator being converted to "+" for the duration of the translation.  
+Suppose that step-frame condition $\mathcal{C}$ exists with $n$ symbols. Initially, a variable named \textit{base} and a dictionary \textit{runningTranslation} is initialized. 
+The first character of $\mathcal{C}$ is set as \textit{base}, and becomes "$t(s_0)\{s_1...s_n\}$" where $s_i$ is a symbol in $\mathcal{C}$ for $0\leq i \leq n$ and $t(s_0)$ is the translation for symbol $s_0$. 
+For the next $i=1,...,n$, \textit{runningTranslation} maps the $\{s_i...s_n\}$ in the previous step $i$ to the string "$t(s_i)\{s_{i+1}...s_{n}\}$". 
+For example, when $i=1$, then $\{s_1...s_n\}$ gets mapped to "$t(s_1)\{s_2...s_n\}$". 
+The symbols are translated according to their standard translations. 
+An example is that "\#" represents the modal operator $\Box$, and has the translation of  "F(y)(R(x,y)[z)" in the algorithm. 
+The x,y,z arguments can be replaced as needed. 
+Usually the x and y will be mapped to a nominal, alternating between a $w$ nominal and $v$ nominal. The z tends to be the substring surround by the \{\} ("$\{s_{i+1}...s_n\}$").\\
+After all the symbols have had their translations added to \textit{runningTranslation}, then the algorithm goes through the key-value pairs and replaces the "$\{s_i...s_n\}"$(key) portion of the base with the "$t(s_i)\{s_{i+1}...s_n\}$"(value)\footnote{Note that by the way the key-values were generated, when one key is replaced with the value, the formula will still have \{\} for the next translation}. Once it has done this for all the symbols, \textit{base} is left with no more symbols to translate.\\
+At this point, the universal quantification can be applied to the \textit{base} string.
+Certain inference rules add quantification, namely the nominal rules.The algorithm finds which rules added quantifiers, and adds the relevant quantifiers to the \textit{base} string.\\
+The final step is to replace the operators and operands with their original symbols , like "+" gets replaced with "<=>". Thus, concluding the translation process.
+\subsubsection{Simplification}
+Once the step-frame condition has been converted to its first-order equivalent, simplification can occur.
+This step involves simplifying and reducing the amount of nominals in the formula. 
+This makes it easier to check results, and additionally easier to convert the formula into SPASS format for the next step.
+The formula will have a few statements in the form of $w_i=v_i$ where $w_i\neq v_i$.
+Suppose that $w_i$ is quantified. Initially all the occurrence of $v_i$ are replaced with $w_i$. If any of the replaced $v_i$ also included quantification, then that quantifier must be removed. Then the $w_i=v_i$ statement is removed. Followed by fixing trailing operators.
+This involves, for example, removing the "=>" in a statement when "$w_0=w_1=>Q(w_0)$" becomes "$=>Q(w_0/w_1)$" where $Q$ is any formula containing $w_0$. 
+In this case, the resultant formula will be "$Q(w_0/w_1)$".
+This process is applied for all statements in the formula of the form $w_i=v_i$.
+Once they have all been considered, then the formula is fully simplified. 
+This is the final step of finding a first-order condition on one-step frames for a given logic. The algorithm thus returns this first-order condition now.
+
+\subsubsection{SPASS}
+SPASS is an automatic first-order theorem prover\footnote{Version 3.9 was used for this paper}. 
+The algorithm writes equation \ref{equation} into SPASS format and calls the executable on the outputted dfg file.  
+Conditions, such as the one-step frame condition $\mathcal{C}$ and the template $S$, are converted into SPASS format by replacing the symbols in the conditions with their relevant SPASS equivalent statements. 
+This follows a similar approach to the translation process above.  
+Once both conditions have been converted, a dfg file is created and formatted to attempt to find a proof for the equation \ref{equation}.
+If SPASS is able to discharge a proof, then its evident that the correct $S$ has been chosen for $\mathcal{C}$ to get the p-morphism required.
+\section{Tests for GBFS-BPP}
+The tests were run on the following specifications:
+\begin{table}[h!]
+	\centering
+	\begin{tabular}{ll}
+		\toprule
+		\textbf{Component} & \textbf{Specification} \\
+		\midrule
+		CPU & AMD Ryzen 5 5500U\\
+		GPU & Radeon Graphics\\
+		RAM & 16GB DDR4 3200MHz \\
+		Storage & 512GB SSD \\
+		OS & Fedora Workstation 43 \\
+		\bottomrule
+	\end{tabular}
+	\caption{Computer Specifications}
+	\label{tab:computer_specs}	
+\end{table}
+\vspace{1em}
+	
+The algorithm was tested on formulae of the form $\Box^n p \rightarrow \Box^m p$, $\Diamond \Box^n p \rightarrow \Box^m\Diamond p$, and $\Diamond^m\Box^n p \rightarrow \Box^k \Diamond^l p$ where $n,m,l,k\in \mathbb{N}$. The running time is recorded using the time module from python. Additionally, the number of nodes expanded versus the number of nodes added to the queue is considered too.
+
+\begin{figure}[h]
+	\centering
+	\begin{subfigure}{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{repeated_boxes.png}
+		\caption{Time}
+		\label{fig:repeated_boxes}
+	\end{subfigure}
+	\hfill
+	\begin{subfigure}{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{repeated_boxes_nodes.png}
+		\caption{Nodes}
+		\label{fig:repeated_boxes_nodes}
+	\end{subfigure}
+	\caption{$\Box^n p \rightarrow \Box^m p$}
+\end{figure}
+
+\begin{figure}[h]
+	\centering
+	\begin{subfigure}{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{repeated_boxes_single_diamond.png}
+		\caption{Time}
+		\label{fig:repeated_boxes_single_diamond}
+	\end{subfigure}
+	\hfill
+	\begin{subfigure}{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{repeated_boxes_single_diamond_nodes.png}
+		\caption{Nodes}
+		\label{fig:repeated_boxes_single_diamond_nodes}
+	\end{subfigure}
+	\caption{$\Diamond \Box^n p \rightarrow \Box^m\Diamond p$}
+\end{figure}
+\newpage
+
+\begin{figure}[h]
+	\centering
+	\begin{subfigure}{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{repeated_boxes_repeated_diamonds.png}
+		\caption{Time}
+		\label{fig:repeated_boxes_repeated_diamonds}
+	\end{subfigure}
+	\hfill
+	\begin{subfigure}{0.48\textwidth}
+		\centering
+		\includegraphics[width=\textwidth]{repeated_boxes_repeated_diamonds_nodes.png}
+		\caption{Nodes}
+		\label{fig:repeated_boxes_repeated_diamonds_nodes}
+	\end{subfigure}
+	\caption{$\Diamond^m\Box^n p \rightarrow \Box^k \Diamond^l p$}
+\end{figure}
+\newpage
+
+\newpage
+
+\section{Conclusion}
+We provided the first initial implementation of the procedure in \textcite{bezh2014}. 
+The algorithm automatically finds one-step frames conditions for a given reduced rule effectively.
+The GBFS=BPP leveraged a heuristic based greedy best search to navigate through the finite search space.
+It additionally translates and simplifies the condition for ease of use in the second part of the machinery. 
+SPASS is used to discharge a proof pertaining properties on some template S and a one-step frame condition.
+\\
+GBFS-BPP is the first algorithm to automate the procedure. 
+As a first implementation, the search-based approach works well for restricting the search space to formulae that are closest to the goal, but might get stuck in that search.
+Future improvements could see a smarter heuristic that considers more finer details that pertain to more successful applications of the Ackermann rule.
+Additionally, the search could be optimized to eliminate paths that have a low chance of success.
+It, at the moment, just explores all possible states, but checks out the most promising states first.
+Lastly, whether automating the conversion of a logic to its equivalent reduced rule, which is typically non-deterministic, is possible should be considered.
+%\bibliographystyle{plain}
+%\bibliography{references}
+\newpage
+\section{Tables}\label{app:extra}
+\begin{table}[H] % Use [H] if you want it to appear exactly here (requires \usepackage{float})
+	\centering
+	\caption{Input Symbols and Their Meanings}
+	\label{table:inputs}
+	\begin{tabular}{|l|l|}
+		\hline
+		\textbf{Input} & \textbf{Meaning} \\ \hline
+		\texttt{\#}    & $\Box$ \\ \hline
+		\texttt{@}     & $\Diamond$ \\ \hline
+		\texttt{\#'}   & $\blacksquare$ \\ \hline
+		\texttt{@'}    & $\blacklozenge$ \\ \hline
+		\texttt{\^{}}    & $\land$ \\ \hline
+		\texttt{|}     & $\lor$ \\ \hline
+		\texttt{\textasciitilde} & $\neg$ \\ \hline
+		\texttt{->}    & Implication \\ \hline
+		\texttt{<->}   & Equivalence \\ \hline
+		\texttt{0}     & $\top$ \\ \hline
+		\texttt{1}     & $\perp$ \\ \hline
+		\texttt{/}     & Inference bar \\ \hline
+		\texttt{;}     & Separates multiple premises and conclusions \\ \hline
+		\texttt{\&}    & "and" in the extended language $\mathcal{L}_a$ \\ \hline
+		\texttt{=>}    & "implication" in the extended language $\mathcal{L}_a$ \\ \hline
+		\texttt{i*}    & $i_a$ \\ \hline
+		\texttt{i!}    & $i_!$ \\ \hline
+		\texttt{i}     & $i$ \\ \hline
+		\texttt{,}     & a comma \\ \hline
+		\texttt{<}     & the $\le$ in sequent calculus, defined as $\alpha \le \beta := \alpha \rightarrow \beta = 1$ \\ \hline
+		\texttt{<'}    & the $\not\le$ in sequent calculus, defined as $\alpha \not\le \beta := \alpha \rightarrow \beta = 0$ \\ \hline
+		\texttt{V(x)}  & $\forall x$ \\ \hline
+		\texttt{E(x)}  & $\exists x$ \\ \hline
+	\end{tabular}
+\end{table}
+
+
+\printbibliography
+
+
+\end{document}
